@@ -1,0 +1,10 @@
+function mesh = fileParser(filename)
+%FILEPARSER Summary of this function goes here
+%   Detailed explanation goes here
+
+    mesh = ofem_v2.Geometry;
+
+    data = readcell(strcat(filename,'.msh'),"FileType","text",Delimiter=' ');
+
+    
+end
