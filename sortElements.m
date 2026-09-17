@@ -32,3 +32,16 @@ for i = 1:mesh.Nco
 end
 
 mesh.node2el = sort(arr,2);
+
+% precompute jacobian data
+
+v1 = mesh.co(:,:,mesh.el(:,2))-mesh.co(:,:,mesh.el(:,1));
+v2 = mesh.co(:,:,mesh.el(:,3))-mesh.co(:,:,mesh.el(:,1));
+
+n = cross(v1,v2);
+
+Dk = [v1,v2];
+
+% Dk = pageinv(Dk);
+
+test = pagemtimes(Dk,[0;1]);
