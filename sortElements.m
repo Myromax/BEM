@@ -40,7 +40,11 @@ v2 = mesh.co(:,:,mesh.el(:,3))-mesh.co(:,:,mesh.el(:,1));
 
 n = cross(v1,v2);
 
+detD = vecnorm(n);
+
 Dk = [v1,v2];
+
+c = mesh.co(:,:,mesh.el(:,1));
 
 % Dk = pageinv(Dk);
 

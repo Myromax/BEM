@@ -26,8 +26,13 @@ function [w,l] = tensorQuad(dim,order)
             l = [l1(:),l2(:),l3(:)];
             [w1,w2,w3] = ndgrid(w,w,w);
             w = w1.*w2.*w3;
+        case 4
+            [l1,l2,l3,l4] = ndgrid(x,x,x,x);
+            l = [l1(:),l2(:),l3(:),l4(:)];
+            [w1,w2,w3,w4] = ndgrid(w,w,w,w);
+            w = w1.*w2.*w3.*w4;
     end
-
+    w = w(:);
 end
 
 function [x,w]=lgwt(N,a,b)
