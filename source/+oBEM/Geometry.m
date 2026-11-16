@@ -1392,9 +1392,11 @@ classdef Geometry < handle
         %CREATE_ADJACENCY sorts all pairs of elements of a closed surface
         %mesh by the number of shared nodes into ed2el (edge), node2el
         %(single node) and disj (none). Identical pairs are i=j.
-            if isempty(obj.el2ed)
-                obj.create_edges;
-            end
+        %The nodes of every element are sorted ascending first, so each
+        %edge is oriented from the lower to the higher global node in all
+        %its elements (needed for odd edge functions of higher order).
+            obj.el = sort(obj.el,2);
+            obj.create_edges;
 
             % every edge of a closed surface belongs to exactly 2 elements
             [~,idx] = sort(obj.el2ed(:));

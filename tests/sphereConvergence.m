@@ -74,12 +74,11 @@ function e = l2Error(sl, sigma, sigmaEx)
 % L2(G_h) error of the nodal density against sigmaEx at the radial projection
     [X,W] = oBEM.SingleLayer.triangleRule(5);
     [c,D,detD] = sl.triGeometry(sl.mesh.el);
-    s = sigma(sl.mesh.el);
+    f = sl.evaluate(sigma,X);
     e = 0;
     for q = 1:numel(W)
         y = permute(c + pagemtimes(D,X(q,:)'),[3 1 2]);
-        d = s*sl.fe.phi{1}(X(q,1),X(q,2))' - sigmaEx(y./vecnorm(y,2,2));
-        e = e + W(q)*sum(d.^2.*detD(:));
+        e = e + W(q)*sum((f(:,q) - sigmaEx(y./vecnorm(y,2,2))).^2.*detD(:));
     end
     e = sqrt(e);
 end
