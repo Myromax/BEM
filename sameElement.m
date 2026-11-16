@@ -1,20 +1,28 @@
+% Identical-element (i=j) integrals of the single layer potential via the
+% Sauter-Schwab transformation. Run sortElements first (needs mesh, Dk, detD).
+
+if ~exist('Dk','var') || ~exist('detD','var') || ~exist('mesh','var')
+    error('sameElement:missingData','Run sortElements first.');
+end
+
 % might split this up into two quadrules one line one cube
 [w,l] = tensorQuad(4,2);
 
-% random order xi, eta1, eta2, eta3
+% Sauter-Schwab maps for T = {0 <= x2 <= x1 <= 1}:
+% (x1,x2,y1,y2) = xi * m_k * [1; eta1; eta1*eta2; eta1*eta2*eta3]
 
 m1 = [1 0 0 0
-     1 -1 1 0
-     1 0 0 -1
-     0 -1 0 0];
-m2 = [1 0 0 1
-     1 -1 0 0
-     1 0 0 0
-     1 -1 1 0];
+      1 -1 1 0
+      1 0 0 -1
+      1 -1 0 0];
+m2 = [1 0 0 -1
+      1 -1 0 0
+      1 0 0 0
+      1 -1 1 0];
 m3 = [1 0 0 0
-     0 1 -1 -1
-     1 0 -1 0
-     0 1 1 0];
+      0 1 -1 1
+      1 0 -1 0
+      0 1 -1 0];
 m4 = [1 0 -1 0
       0 1 -1 0
       1 0 0 0
@@ -47,12 +55,16 @@ fe = ofem_v2.elements.loadFE('H1_2D_Order_1');
 int = zeros(3,3,mesh.Nint);
 
 for q = 1:size(w,1)
+    xi = l(q,1); e1 = l(q,2); e2 = l(q,3); e3 = l(q,4);
+    s = xi*[1; e1; e1*e2; e1*e2*e3];
     for i = 1:6
-        x = m(:,:,i)*test(q,:)';
+        x = m(:,:,i)*s;
+        % map T to the ofem reference triangle (0,0),(1,0),(0,1): u = x1-x2, v = x2
+        x = [x(1)-x(2); x(2); x(3)-x(4); x(4)];
         phii = fe.phi{1}(x(1),x(2));
         phij = fe.phi{1}(x(3),x(4));
-        dist = vecnorm(c+pagemtimes(Dk,(x(1:2)))-c+pagemtimes(Dk,(x(3:4))));
-        G = pageinv(dist)./(4*pi);
-        int = int + w(q)*pagemtimes(pagemtimes(pagemtimes(phii,'transpose',phij,'none'),G),detD.^2);
+        dist = vecnorm(pagemtimes(Dk,x(1:2)-x(3:4)));
+        G = 1./(4*pi*dist);
+        int = int + w(q)*(phii'*phij).*G.*detD.^2;
     end
 end
