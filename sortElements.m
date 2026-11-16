@@ -37,6 +37,9 @@ end
 node2el = unique(sort(vertcat(pairs{:}),2),'rows');
 node2el = setdiff(node2el,ed2el,'rows');
 
+% all remaining element pairs (i<j) share no node
+disj = setdiff(nchoosek(1:mesh.Nint,2),[ed2el;node2el],'rows');
+
 % precompute jacobian data
 
 v1 = mesh.co(:,:,mesh.el(:,2))-mesh.co(:,:,mesh.el(:,1));
