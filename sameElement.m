@@ -6,7 +6,7 @@ if ~exist('Dk','var') || ~exist('detD','var') || ~exist('mesh','var')
 end
 
 % might split this up into two quadrules one line one cube
-[w,l] = tensorQuad(4,2);
+[w,l] = tensorQuad(4,5);   % order 5: ~4e-4 rel. error vs order 12
 
 % Sauter-Schwab maps for T = {0 <= x2 <= x1 <= 1}:
 % (x1,x2,y1,y2) = xi * m_k * [1; eta1; eta1*eta2; eta1*eta2*eta3]
