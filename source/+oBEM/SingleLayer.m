@@ -195,6 +195,52 @@ classdef SingleLayer < handle
             D = [co(:,:,E(:,2))-c, co(:,:,E(:,3))-c];
             detD = vecnorm(cross(D(:,1,:),D(:,2,:)));
         end
+
+        function b = loadVector(obj, g, order)
+        %LOADVECTOR b(i) = int_G g(x) phi_i(x) ds_x
+        %   g is a function handle taking an N x 3 matrix of points and
+        %   returning N x 1 values. order: Gauss order of the triangle rule
+        %   (default 5).
+            if nargin < 3, order = 5; end
+            [X,W] = obj.triangleRule(order);
+            [c,D,detD] = obj.triGeometry(obj.mesh.el);
+
+            b = zeros(obj.mesh.Nint,3);
+            for q = 1:numel(W)
+                x = permute(c + pagemtimes(D,X(q,:)'),[3 1 2]);     % Nint x 3
+                b = b + W(q)*g(x).*obj.fe.phi{1}(X(q,1),X(q,2));
+            end
+            b = accumarray(obj.mesh.el(:),reshape(b.*detD(:),[],1),[obj.mesh.Nco 1]);
+        end
+
+        function u = potential(obj, sigma, x, order)
+        %POTENTIAL single layer potential of the nodal density sigma
+        %   u(x) = int_G sigma(y) / (4*pi*|x-y|) ds_y
+        %   for points x (N x 3) away from G. order: Gauss order of the
+        %   triangle rule (default 5).
+            if nargin < 4, order = 5; end
+            [X,W] = obj.triangleRule(order);
+            [c,D,detD] = obj.triGeometry(obj.mesh.el);
+            s = sigma(obj.mesh.el);                                 % Nint x 3
+
+            u = zeros(size(x,1),1);
+            for q = 1:numel(W)
+                y = permute(c + pagemtimes(D,X(q,:)'),[3 1 2]);     % Nint x 3
+                sy = (s*obj.fe.phi{1}(X(q,1),X(q,2))').*detD(:);
+                r = vecnorm(permute(x,[1 3 2]) - permute(y,[3 1 2]),2,3);
+                u = u + W(q)*(1./(4*pi*r))*sy;
+            end
+        end
+    end
+
+    methods (Static)
+        function [X,W] = triangleRule(order)
+        %TRIANGLERULE Duffy-collapsed Gauss rule on the reference triangle
+        %(0,0),(1,0),(0,1). X is Nq x 2, the weights W sum to 1/2.
+            [w,l] = oBEM.tools.tensorQuad(2,order);
+            X = [l(:,1).*(1-l(:,2)), l(:,1).*l(:,2)];
+            W = w.*l(:,1);
+        end
     end
 
     methods (Static, Access = private)
