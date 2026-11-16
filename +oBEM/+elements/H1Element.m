@@ -1,4 +1,4 @@
-classdef H1Element < ofem_v2.elements.Finite_Elements & handle
+classdef H1Element < oBEM.elements.Finite_Elements & handle
     %H1ELEMENT H1-conforming Lagrange/hierarchical elements
     %   Copy of ofem_v2.elements.H1Element (oFEM 8ae1638).
 
@@ -47,7 +47,7 @@ classdef H1Element < ofem_v2.elements.Finite_Elements & handle
                     N = [l1,l2];
                     E = [];
 
-                    leg = ofem_v2.tools.LegPoly;
+                    leg = oBEM.tools.LegPoly;
                     leg.computePolynomials(obj.degree+2);
 
                     for i = 0:obj.degree-2
@@ -84,7 +84,7 @@ classdef H1Element < ofem_v2.elements.Finite_Elements & handle
 
                     ke = [1,2;1,3;2,3];
 
-                    leg = ofem_v2.tools.LegPoly;
+                    leg = oBEM.tools.LegPoly;
                     leg.computePolynomials(obj.degree+2);
 
                     for i = 0:obj.degree-2
@@ -130,7 +130,7 @@ classdef H1Element < ofem_v2.elements.Finite_Elements & handle
 
                     N = [l1,l2,l3,l4];
 
-                    leg = ofem_v2.tools.LegPoly;
+                    leg = oBEM.tools.LegPoly;
                     leg.computePolynomials(obj.degree+2);
 
                     ke1 = [1,2;1,3;1,4;2,3;2,4;3,4];
@@ -212,7 +212,7 @@ classdef H1Element < ofem_v2.elements.Finite_Elements & handle
 
         function S = assembleStiffness(obj, phys, pIdx, mat)
             refTet = phys.geometry.refTet(pIdx);
-            [w,l] = ofem_v2.tools.gaussSimplex(obj.dim,obj.degreeStiff);
+            [w,l] = oBEM.tools.gaussSimplex(obj.dim,obj.degreeStiff);
             dofs = phys.DOFs.el2DOF(pIdx,:);
             detD = phys.geometry.detD(:,:,pIdx);
             DinvT = phys.geometry.DinvT(:,:,pIdx);
@@ -259,7 +259,7 @@ classdef H1Element < ofem_v2.elements.Finite_Elements & handle
 
         function M = assembleMass(obj,phys,pIdx,mat)
             refTet = phys.geometry.refTet(pIdx);
-            [w,l] = ofem_v2.tools.gaussSimplex(obj.dim,obj.degreeMass);
+            [w,l] = oBEM.tools.gaussSimplex(obj.dim,obj.degreeMass);
             dofs = phys.DOFs.el2DOF(pIdx,:);
             detD = phys.geometry.detD(:,:,pIdx);
 
@@ -305,7 +305,7 @@ classdef H1Element < ofem_v2.elements.Finite_Elements & handle
         end
 
         function b = volumeForce(obj,phys,value,pIdx)
-            [w,l] = ofem_v2.tools.gaussSimplex(obj.dim,obj.degreeMass);
+            [w,l] = oBEM.tools.gaussSimplex(obj.dim,obj.degreeMass);
             refTet = phys.geometry.refTet(pIdx);
             dofs = phys.DOFs.el2DOF(pIdx,:);
             detD = phys.geometry.detD(:,:,pIdx);

@@ -329,7 +329,7 @@ classdef Geometry < handle
                           'hypercube requested for dim>3');
             end
 
-            obj.co = ofem_v2.tools.matrixarray(permute(obj.co,[2,3,1]));
+            obj.co = oBEM.tools.matrixarray(permute(obj.co,[2,3,1]));
 
             % parts
             obj.parts = {'hypercube';1;(1:size(obj.el,1))'};
@@ -529,7 +529,7 @@ classdef Geometry < handle
         
         function info=load_from_inp(obj,inp_file_name)
         % LOAD_FROM_INP(inp_file_name) loads the inp-file specified by
-        % inp_file_name into the ofem_v2.Geometry class.
+        % inp_file_name into the oBEM.Geometry class.
         %
 
             % check if extension was specified
