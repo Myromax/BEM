@@ -28,8 +28,10 @@ classdef SingleLayer < handle
         % oBEM.elements.H1Element on the reference triangle (0,0),(1,0),(0,1)
         fe;
 
-        % Gauss order per direction of the 4D rules for each pair type,
-        % set from the element degree p in the constructor
+        % quadrature orders, set from the element degree p in the
+        % constructor. same, edge, vertex: Gauss order per direction of the
+        % 4D Sauter-Schwab rules. disjoint: polynomial degree on each
+        % triangle, see simplexRule.
         order;
 
         % (Nint, DOFsPerElement) local to global DOF map
@@ -53,7 +55,15 @@ classdef SingleLayer < handle
                 mesh.create_adjacency;
             end
             p = fe.degree;
-            obj.order = struct('same',4+p,'edge',4+p,'vertex',4+p,'disjoint',3+p);
+            % disjoint: symmetric triangle rules (degree <= 7) are accurate
+            % enough for p <= 2; p = 3 needs degree 10 (Duffy rule), see
+            % tests/sphereCurved and tests/torusTest
+            if p <= 2
+                dDisj = 5+p;
+            else
+                dDisj = 2*p+4;
+            end
+            obj.order = struct('same',4+p,'edge',4+p,'vertex',4+p,'disjoint',dDisj);
             obj.createDOFs;
 
             co = double(mesh.co);
@@ -191,15 +201,17 @@ classdef SingleLayer < handle
 
         function [A,Ei,Ej] = disjoint(obj, order)
         %DISJOINT blocks for pairs without common nodes
-        %   Smooth integrand: Duffy-collapsed Gauss rule x = (a, a*b) on
-        %   each triangle. Rows of A(:,:,p) belong to the DOFs Ei(p,:),
-        %   columns to Ej(p,:).
+        %   Smooth integrand: product of a triangle rule exact up to
+        %   polynomial degree order on each triangle, see simplexRule.
+        %   Rows of A(:,:,p) belong to the DOFs Ei(p,:), columns to Ej(p,:).
             if nargin < 2, order = obj.order.disjoint; end
             pairs = obj.mesh.disj;
 
-            [w,l] = oBEM.tools.tensorQuad(4,order);
-            P = [l(:,1), l(:,1).*l(:,2), l(:,3), l(:,3).*l(:,4)];
-            W = w.*l(:,1).*l(:,3);
+            [X,w] = obj.simplexRule(order);
+            [a,b] = ndgrid(1:numel(w));
+            % points on T = {0<=x2<=x1<=1}: x1 = u+v, x2 = v
+            P = [sum(X(a(:),:),2), X(a(:),2), sum(X(b(:),:),2), X(b(:),2)];
+            W = w(a(:)).*w(b(:));
 
             A = obj.pairIntegral(pairs(:,1),pairs(:,2), ...
                     obj.mesh.el(pairs(:,1),:),obj.mesh.el(pairs(:,2),:),P,W);
@@ -333,6 +345,21 @@ classdef SingleLayer < handle
             [w,l] = oBEM.tools.tensorQuad(2,order);
             X = [l(:,1).*(1-l(:,2)), l(:,1).*l(:,2)];
             W = w.*l(:,1);
+        end
+
+        function [X,W] = simplexRule(degree)
+        %SIMPLEXRULE rule on the reference triangle (0,0),(1,0),(0,1) exact
+        %for polynomials up to the given degree: the symmetric rules of
+        %oBEM.tools.gaussSimplex up to degree 7 (fewer points), above that
+        %the Duffy-collapsed Gauss rule, which is exact up to degree 2n-2
+        %with n points per direction. X is Nq x 2, W sums to 1/2.
+            if degree <= 7
+                [W,l] = oBEM.tools.gaussSimplex(2,max(degree,1));
+                W = W(:);
+                X = reshape(l,2,[])';
+            else
+                [X,W] = oBEM.SingleLayer.triangleRule(ceil(degree/2)+1);
+            end
         end
     end
 
