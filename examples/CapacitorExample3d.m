@@ -1,12 +1,14 @@
 %% 3D plate capacitor with oBEM
 % BEM version of the oFEM example CapacitorExample3d. Two conducting
 % plates with the dimensions of the oFEM capacitor (0.01 x 0.01, distance
-% 0.02) are held at 0 V and 5 V. Unlike the oFEM example, a single
-% dielectric fills all of space instead of two materials inside a closed
-% box, so the field also spreads around the plates.
+% 0.02) are held at -2.5 V and +2.5 V, the 5 V of the oFEM example split
+% symmetrically around the potential at infinity. Unlike the oFEM
+% example, a single dielectric fills all of space instead of two
+% materials inside a closed box, so the field also spreads around the
+% plates.
 %
 % The potential u solves the Laplace equation outside the plates with
-% u = 0 V / 5 V on the plates and u -> 0 at infinity. It is written as a
+% u = -2.5 V / +2.5 V on the plates and u -> 0 at infinity. It is written as a
 % single layer potential
 %
 %   u(x) = int_G sigma(y) / (4*pi*|x-y|) ds_y,   V sigma = u on G,
@@ -48,8 +50,8 @@ left  = mesh.partElements('LeftPlate');
 right = mesh.partElements('RightPlate');
 
 uPlates = zeros(mesh.Nint,1);
-uPlates(left)  = 0;                     % 0 V on the left plate
-uPlates(right) = 5;                     % 5 V on the right plate
+uPlates(left)  = -2.5;                  % -2.5 V on the left plate
+uPlates(right) =  2.5;                  % +2.5 V on the right plate
 
 sigma = V\sl.loadVector(uPlates);
 
@@ -82,12 +84,12 @@ U = reshape(sl.potential(sigma,[X(:), Y(:), 0.005*ones(numel(X),1)],8),size(X));
 figure
 contourf(X,Y,U,40,'LineColor','none')
 hold on
-contour(X,Y,U,0.5:0.5:4.5,'k','ShowText','on')
+contour(X,Y,U,-2:0.5:2,'k','ShowText','on')
 rectangle('Position',[-0.001 0 0.001 0.01],'FaceColor',[0.6 0.6 0.6])
 rectangle('Position',[0.02 0 0.001 0.01],'FaceColor',[0.6 0.6 0.6])
 axis equal tight
 colormap(parula)
-clim([0 5])                             % points very close to the plates
+clim([-2.5 2.5])                        % points very close to the plates
                                         % overshoot slightly (quadrature)
 cb = colorbar;
 cb.Label.String = 'potential in V';
