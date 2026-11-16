@@ -341,6 +341,33 @@ classdef SingleLayer < handle
             end
         end
 
+        function g = gradPotential(obj, sigma, x, order)
+        %GRADPOTENTIAL gradient of the single layer potential (N x 3)
+        %   grad u(x) = -int_G sigma(y) (x-y) / (4*pi*|x-y|^3) ds_y
+        %   for points x (N x 3) away from G, e.g. the electric field
+        %   E = -grad u. order: Gauss order of the triangle rule
+        %   (default 4+p).
+            if nargin < 4, order = 4+obj.fe.degree; end
+            [X,W] = obj.triangleRule(order);
+            [y,J] = obj.geometry(1:obj.mesh.Nint,X);
+            f = obj.evaluate(sigma,X);                              % Nint x Nq
+
+            g = zeros(size(x,1),3);
+            chunk = max(1,floor(2e7/(3*obj.mesh.Nint)));            % points per chunk
+            for s = 1:chunk:size(x,1)
+                c = s:min(s+chunk-1,size(x,1));
+                xc = permute(x(c,:),[1 3 2]);                       % nc x 1 x 3
+                for q = 1:numel(W)
+                    d = xc - permute(y(:,q,:),[2 3 1]);             % nc x Nint x 3
+                    k = 1./(4*pi*vecnorm(d,2,3).^3);
+                    wq = W(q)*(f(:,q).*J(q,:)');
+                    for i = 1:3
+                        g(c,i) = g(c,i) - (d(:,:,i).*k)*wq;
+                    end
+                end
+            end
+        end
+
         function f = evaluate(obj, sigma, X)
         %EVALUATE values of the discrete function sigma (Ndof x 1) at the
         %reference points X (Nq x 2) of every element: f is Nint x Nq

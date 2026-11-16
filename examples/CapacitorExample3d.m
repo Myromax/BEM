@@ -77,9 +77,24 @@ fprintf('Mesh: %d triangles, %d unknowns\n', mesh.Nint, sl.Ndof);
 fprintf('Charges: left plate %.4e C, right plate %.4e C\n', Q);
 fprintf('Capacitance: %.4e F (parallel plate formula: %.4e F)\n', C, Cpp);
 
-%% Potential in the plane z = 0.005
+%% Potential and electric field in the plane z = 0.005
 [X,Y] = meshgrid(linspace(-0.01,0.031,165), linspace(-0.01,0.02,121));
-U = reshape(sl.potential(sigma,[X(:), Y(:), 0.005*ones(numel(X),1)],8),size(X));
+P = [X(:), Y(:), 0.005*ones(numel(X),1)];
+U = reshape(sl.potential(sigma,P,8),size(X));
+
+% E = -grad u = int_G sigma(y) (x-y) / (4*pi*|x-y|^3) ds_y
+E = -sl.gradPotential(sigma,P,8);
+Ex = reshape(E(:,1),size(X));
+Ey = reshape(E(:,2),size(X));
+Emag = reshape(vecnorm(E,2,2),size(X));
+
+% inside the conductors E = 0
+inPlate = (X>=-0.001 & X<=0 | X>=0.02 & X<=0.021) & Y>=0 & Y<=0.01;
+Emag(inPlate) = NaN;
+
+Ec = -sl.gradPotential(sigma,[0.01 0.005 0.005],8);
+fprintf('Field in the centre between the plates: |E| = %.1f V/m (uniform field 5 V/0.02 m = 250 V/m)\n', ...
+        norm(Ec));
 
 figure
 contourf(X,Y,U,40,'LineColor','none')
@@ -96,3 +111,21 @@ cb.Label.String = 'potential in V';
 xlabel('x in m')
 ylabel('y in m')
 title('Potential in the plane z = 0.005')
+
+figure
+contourf(X,Y,log10(Emag),40,'LineColor','none')
+hold on
+hs = streamslice(X,Y,Ex,Ey,1.5);
+set(hs,'Color','w')
+rectangle('Position',[-0.001 0 0.001 0.01],'FaceColor',[0.6 0.6 0.6])
+rectangle('Position',[0.02 0 0.001 0.01],'FaceColor',[0.6 0.6 0.6])
+axis equal tight
+colormap(parula)
+clim(log10([20 5000]))                  % |E| grows towards the plate edges
+cb = colorbar;
+cb.Ticks = log10([20 50 100 200 500 1000 2000 5000]);
+cb.TickLabels = string([20 50 100 200 500 1000 2000 5000]);
+cb.Label.String = '|E| in V/m';
+xlabel('x in m')
+ylabel('y in m')
+title('Electric field in the plane z = 0.005 (field lines: in-plane E)')
