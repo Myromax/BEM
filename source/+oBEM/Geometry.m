@@ -1371,6 +1371,9 @@ classdef Geometry < handle
         %one type. Unlike load_from_msh the z coordinate is kept.
         %The nodes are renumbered so that the vertex nodes come first
         %(1..Nco); the additional nodes of curved elements follow in co.
+        %Physical surfaces named "M:<name>" become parts as in
+        %load_from_msh: parts{1,i} name, parts{2,i} material (1),
+        %parts{3,i} indices of its triangles.
             [filepath,filename,fileext] = fileparts(msh_file_name);
             if fileext==""
                 msh_file_name = fullfile(char(filepath),char(strcat(filename,".msh")));
@@ -1419,6 +1422,29 @@ classdef Geometry < handle
             obj.dim = 3;
             obj.type = 'tri';
             obj.filetype = 'msh';
+
+            % parts from the physical surfaces "M:<name>"
+            phys = cell2mat(rows(isTri,4));
+            obj.parts = {};
+            j = find(isTag & strcmp(data(:,1),'$PhysicalNames'),1);
+            if ~isempty(j)
+                for k = j+2:j+1+data{j+1,1}
+                    name = erase(string(data{k,3}),'"');
+                    if data{k,1}==2 && startsWith(name,'M:')
+                        obj.parts(:,end+1) = {char(extractAfter(name,2)); 1; ...
+                                              find(phys==data{k,2})'};
+                    end
+                end
+            end
+        end
+
+        function idx = partElements(obj, name)
+        %PARTELEMENTS indices of the elements of the part called name
+            k = find(strcmp(obj.parts(1,:),name),1);
+            if isempty(k)
+                error('ofem:mesh:UnknownPart','Part "%s" not found.',name);
+            end
+            idx = obj.parts{3,k};
         end
 
         function create_adjacency(obj)

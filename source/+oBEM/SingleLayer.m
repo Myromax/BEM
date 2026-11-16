@@ -297,9 +297,10 @@ classdef SingleLayer < handle
 
         function b = loadVector(obj, g, order)
         %LOADVECTOR b(i) = int_G g(x) phi_i(x) ds_x
-        %   g is a function handle taking an N x 3 matrix of points and
-        %   returning N x 1 values. order: Gauss order of the triangle rule
-        %   (default 4+p).
+        %   g is either a function handle taking an N x 3 matrix of points
+        %   and returning N x 1 values, or an Nint x 1 vector of constant
+        %   values per element (e.g. potentials of parts). order: Gauss
+        %   order of the triangle rule (default 4+p).
             if nargin < 3, order = 4+obj.fe.degree; end
             [X,W] = obj.triangleRule(order);
             [x,J] = obj.geometry(1:obj.mesh.Nint,X);
@@ -307,8 +308,12 @@ classdef SingleLayer < handle
 
             b = zeros(obj.mesh.Nint,obj.fe.DOFsPerElement);
             for q = 1:numel(W)
-                xq = permute(x(:,q,:),[3 1 2]);                     % Nint x 3
-                b = b + W(q)*(g(xq).*J(q,:)').*Phi(q,:);
+                if isnumeric(g)
+                    gq = g(:);
+                else
+                    gq = g(permute(x(:,q,:),[3 1 2]));              % Nint x 3
+                end
+                b = b + W(q)*(gq.*J(q,:)').*Phi(q,:);
             end
             b = accumarray(obj.dofs(:),b(:),[obj.Ndof 1]);
         end
@@ -324,10 +329,15 @@ classdef SingleLayer < handle
             f = obj.evaluate(sigma,X);                              % Nint x Nq
 
             u = zeros(size(x,1),1);
-            for q = 1:numel(W)
-                yq = permute(y(:,q,:),[3 1 2]);                     % Nint x 3
-                r = vecnorm(permute(x,[1 3 2]) - permute(yq,[3 1 2]),2,3);
-                u = u + W(q)*(1./(4*pi*r))*(f(:,q).*J(q,:)');
+            chunk = max(1,floor(2e7/(3*obj.mesh.Nint)));            % points per chunk
+            for s = 1:chunk:size(x,1)
+                c = s:min(s+chunk-1,size(x,1));
+                xc = permute(x(c,:),[1 3 2]);                       % nc x 1 x 3
+                for q = 1:numel(W)
+                    yq = permute(y(:,q,:),[2 3 1]);                 % 1 x Nint x 3
+                    r = vecnorm(xc - yq,2,3);
+                    u(c) = u(c) + W(q)*(1./(4*pi*r))*(f(:,q).*J(q,:)');
+                end
             end
         end
 
