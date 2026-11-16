@@ -2,6 +2,9 @@ classdef SingleLayer < handle
     %SINGLELAYER Galerkin matrix of the Laplace single layer potential
     %   V(i,j) = int_G int_G phi_i(x) phi_j(y) / (4*pi*|x-y|) ds_y ds_x
     %   for H1 elements of any order on a closed triangulated surface in 3D.
+    %   The triangles may be flat or curved (mesh.geoOrder 2 or 3, gmsh
+    %   6- and 10-node triangles); the geometry is the Lagrange
+    %   interpolation of the element nodes, see geometry.
     %
     %   Pairs of elements are integrated depending on how they touch:
     %   identical, common edge, common vertex: Sauter-Schwab transformations
@@ -37,6 +40,9 @@ classdef SingleLayer < handle
 
         % assembled Ndof x Ndof single layer matrix
         V;
+
+        % (3, nN, Nint) coordinates of the geometry nodes of every element
+        nodes;
     end
 
     methods
@@ -49,6 +55,9 @@ classdef SingleLayer < handle
             p = fe.degree;
             obj.order = struct('same',4+p,'edge',4+p,'vertex',4+p,'disjoint',3+p);
             obj.createDOFs;
+
+            co = double(mesh.co);
+            obj.nodes = reshape(co(:,:,mesh.elGeo'),3,size(mesh.elGeo,2),[]);
         end
 
         function createDOFs(obj)
@@ -206,8 +215,11 @@ classdef SingleLayer < handle
         %   Ri, Rj  their node lists, reordered as the transformation needs
         %   P       Nq x 4 points (x1,x2,y1,y2) on T = {0<=x2<=x1<=1}; node
         %           k of Ri/Rj sits at vertex k of T
-        %   The basis functions are evaluated in the original node order
-        %   mesh.el, so A refers to the DOFs dofs(ti,:) and dofs(tj,:).
+        %   The points are mapped back to the original node order mesh.el,
+        %   where the basis functions and the (possibly curved) geometry
+        %   are evaluated, so A refers to the DOFs dofs(ti,:), dofs(tj,:).
+        %   The back mapping permutes barycentric coordinates and keeps
+        %   the area, so the weights W stay valid.
 
             % map T to the reference triangle: u = x1-x2, v = x2
             X = [P(:,1)-P(:,2), P(:,2)];
@@ -215,41 +227,60 @@ classdef SingleLayer < handle
             Nq = numel(W);
             nb = obj.fe.DOFsPerElement;
 
-            % basis values for all 6 node permutations, grouped by pair type
             PS = perms(1:3);
             [~,ki] = ismember(obj.permOf(obj.mesh.el(ti,:),Ri),PS,'rows');
             [~,kj] = ismember(obj.permOf(obj.mesh.el(tj,:),Rj),PS,'rows');
-            PhiX = obj.basisPermuted(X,PS);
-            PhiY = obj.basisPermuted(Y,PS);
-
-            [ci,Di,di] = obj.triGeometry(Ri);
-            [cj,Dj,dj] = obj.triGeometry(Rj);
 
             A = zeros(nb*nb,numel(ti));
             [grp,~,g] = unique([ki kj],'rows');
             chunk = max(1,floor(2e7/(3*Nq)));
             for k = 1:size(grp,1)
+                Xo = obj.toOriginal(X,PS(grp(k,1),:));
+                Yo = obj.toOriginal(Y,PS(grp(k,2),:));
+
                 % K(q,a+nb*(b-1)) = phi_a(x_q)*phi_b(y_q)
-                K = reshape(PhiX(:,:,grp(k,1)).*reshape(PhiY(:,:,grp(k,2)),Nq,1,nb),Nq,nb*nb);
+                K = reshape(obj.basis(Xo).*reshape(obj.basis(Yo),Nq,1,nb),Nq,nb*nb);
                 idx = find(g==k);
+
+                % surface elements once per element of the group; the
+                % points are cheaper to recompute per pair than to gather
+                [ui,~,ii] = unique(ti(idx));
+                [uj,~,jj] = unique(tj(idx));
+                [~,Je] = obj.geometry(ui,Xo);                      % Nq x nu
+                [~,Jf] = obj.geometry(uj,Yo);
+                [~,Nx] = oBEM.tools.lagrangeTriangle(obj.mesh.geoOrder,Xo);
+                [~,Ny] = oBEM.tools.lagrangeTriangle(obj.mesh.geoOrder,Yo);
+
                 for s = 1:chunk:numel(idx)
-                    c = idx(s:min(s+chunk-1,end));
-                    x = ci(:,:,c) + pagemtimes(Di(:,:,c),X');      % 3 x Nq x nc
-                    y = cj(:,:,c) + pagemtimes(Dj(:,:,c),Y');
+                    c = s:min(s+chunk-1,numel(idx));
+                    x = pagemtimes(obj.nodes(:,:,ti(idx(c))),Nx');  % 3 x Nq x nc
+                    y = pagemtimes(obj.nodes(:,:,tj(idx(c))),Ny');
                     G = reshape(1./(4*pi*vecnorm(x-y)),Nq,[]);
-                    A(:,c) = K'*(W.*G);
+                    A(:,idx(c)) = K'*(W.*G.*Je(:,ii(c)).*Jf(:,jj(c)));
                 end
             end
-            A = reshape(A,nb,nb,[]).*di.*dj;
+            A = reshape(A,nb,nb,[]);
         end
 
-        function [c,D,detD] = triGeometry(obj, E)
-        %TRIGEOMETRY origin c, Jacobian D (3x2) and |det| = 2*area for the
-        %triangles with node lists E (Np x 3)
-            co = double(obj.mesh.co);
-            c = co(:,:,E(:,1));
-            D = [co(:,:,E(:,2))-c, co(:,:,E(:,3))-c];
-            detD = vecnorm(cross(D(:,1,:),D(:,2,:)));
+        function [x,J] = geometry(obj, t, X)
+        %GEOMETRY points x (3 x Nq x nt) and surface element J (Nq x nt,
+        %|dx/du x dx/dv|) of the elements t at the reference points
+        %X (Nq x 2), for flat and curved elements
+            [~,N,dN] = oBEM.tools.lagrangeTriangle(obj.mesh.geoOrder,X);
+            C = obj.nodes(:,:,t);
+            x = pagemtimes(C,N');
+            xu = pagemtimes(C,dN(:,:,1)');
+            xv = pagemtimes(C,dN(:,:,2)');
+            J = reshape(vecnorm(cross(xu,xv,1)),size(X,1),[]);
+        end
+
+        function Phi = basis(obj, X)
+        %BASIS values of all basis functions at the reference points X:
+        %Phi is Nq x DOFsPerElement
+            Phi = zeros(size(X,1),obj.fe.DOFsPerElement);
+            for q = 1:size(X,1)
+                Phi(q,:) = obj.fe.phi{1}(X(q,1),X(q,2));
+            end
         end
 
         function b = loadVector(obj, g, order)
@@ -259,14 +290,15 @@ classdef SingleLayer < handle
         %   (default 4+p).
             if nargin < 3, order = 4+obj.fe.degree; end
             [X,W] = obj.triangleRule(order);
-            [c,D,detD] = obj.triGeometry(obj.mesh.el);
+            [x,J] = obj.geometry(1:obj.mesh.Nint,X);
+            Phi = obj.basis(X);
 
             b = zeros(obj.mesh.Nint,obj.fe.DOFsPerElement);
             for q = 1:numel(W)
-                x = permute(c + pagemtimes(D,X(q,:)'),[3 1 2]);     % Nint x 3
-                b = b + W(q)*g(x).*obj.fe.phi{1}(X(q,1),X(q,2));
+                xq = permute(x(:,q,:),[3 1 2]);                     % Nint x 3
+                b = b + W(q)*(g(xq).*J(q,:)').*Phi(q,:);
             end
-            b = accumarray(obj.dofs(:),reshape(b.*detD(:),[],1),[obj.Ndof 1]);
+            b = accumarray(obj.dofs(:),b(:),[obj.Ndof 1]);
         end
 
         function u = potential(obj, sigma, x, order)
@@ -276,26 +308,21 @@ classdef SingleLayer < handle
         %   triangle rule (default 4+p).
             if nargin < 4, order = 4+obj.fe.degree; end
             [X,W] = obj.triangleRule(order);
-            [c,D,detD] = obj.triGeometry(obj.mesh.el);
-            s = sigma(obj.dofs);                                    % Nint x nb
+            [y,J] = obj.geometry(1:obj.mesh.Nint,X);
+            f = obj.evaluate(sigma,X);                              % Nint x Nq
 
             u = zeros(size(x,1),1);
             for q = 1:numel(W)
-                y = permute(c + pagemtimes(D,X(q,:)'),[3 1 2]);     % Nint x 3
-                sy = (s*obj.fe.phi{1}(X(q,1),X(q,2))').*detD(:);
-                r = vecnorm(permute(x,[1 3 2]) - permute(y,[3 1 2]),2,3);
-                u = u + W(q)*(1./(4*pi*r))*sy;
+                yq = permute(y(:,q,:),[3 1 2]);                     % Nint x 3
+                r = vecnorm(permute(x,[1 3 2]) - permute(yq,[3 1 2]),2,3);
+                u = u + W(q)*(1./(4*pi*r))*(f(:,q).*J(q,:)');
             end
         end
 
         function f = evaluate(obj, sigma, X)
         %EVALUATE values of the discrete function sigma (Ndof x 1) at the
         %reference points X (Nq x 2) of every element: f is Nint x Nq
-            s = sigma(obj.dofs);
-            f = zeros(obj.mesh.Nint,size(X,1));
-            for q = 1:size(X,1)
-                f(:,q) = s*obj.fe.phi{1}(X(q,1),X(q,2))';
-            end
+            f = sigma(obj.dofs)*obj.basis(X)';
         end
     end
 
@@ -309,24 +336,15 @@ classdef SingleLayer < handle
         end
     end
 
-    methods (Access = private)
-        function Phi = basisPermuted(obj, X, PS)
-        %BASISPERMUTED Phi(q,:,k): basis functions at the point X(q,:) given
-        %in the reordered node order E(PS(k,:)), evaluated in the original
-        %node order E. Barycentric coordinates: lambda(PS(k,:)) = lambda'.
-            Nq = size(X,1);
-            Phi = zeros(Nq,obj.fe.DOFsPerElement,size(PS,1));
-            for k = 1:size(PS,1)
-                for q = 1:Nq
-                    lam = zeros(1,3);
-                    lam(PS(k,:)) = [1-X(q,1)-X(q,2), X(q,1), X(q,2)];
-                    Phi(q,:,k) = obj.fe.phi{1}(lam(2),lam(3));
-                end
-            end
-        end
-    end
-
     methods (Static, Access = private)
+        function Xo = toOriginal(X, perm)
+        % reference points X given for the reordered nodes E(perm) mapped
+        % to the original node order E: lambda(perm) = lambda'
+            lam = zeros(size(X,1),3);
+            lam(:,perm) = [1-X(:,1)-X(:,2), X(:,1), X(:,2)];
+            Xo = lam(:,2:3);
+        end
+
         function V = addBlocks(V, A, Ei, Ej)
         % scatter-add A(:,:,p) at rows Ei(p,:), columns Ej(p,:)
             nb = size(A,1);

@@ -127,6 +127,17 @@ classdef Geometry < handle
         % disj is a matrix (x,2) containing all pairs of elements that
         % share no node. Each row is sorted in ascending order.
         disj;
+
+        % elGeo is a matrix (Nint,nN) containing the geometry nodes of
+        % every element in gmsh order: the 3 vertices (= el), then the
+        % edge and interior nodes of curved elements, see
+        % oBEM.tools.lagrangeTriangle. Vertex nodes are numbered 1..Nco,
+        % the additional nodes follow in co.
+        elGeo;
+
+        % geoOrder is the polynomial order of the element geometry
+        % (1: flat triangles, 2: 6-node, 3: 10-node curved triangles).
+        geoOrder = 1;
     end
     %% 
     
@@ -1355,8 +1366,11 @@ classdef Geometry < handle
 
         function load_surface_msh(obj,msh_file_name)
         %LOAD_SURFACE_MSH loads a triangulated surface in 3D from a gmsh
-        %v2 ASCII .msh file. Only triangles (gmsh type 2) with two tags
-        %are read. Unlike load_from_msh the z coordinate is kept.
+        %v2 ASCII .msh file. Triangles with two tags are read: flat (gmsh
+        %type 2) or curved with 6 (type 9) or 10 (type 21) nodes, all of
+        %one type. Unlike load_from_msh the z coordinate is kept.
+        %The nodes are renumbered so that the vertex nodes come first
+        %(1..Nco); the additional nodes of curved elements follow in co.
             [filepath,filename,fileext] = fileparts(msh_file_name);
             if fileext==""
                 msh_file_name = fullfile(char(filepath),char(strcat(filename,".msh")));
@@ -1369,19 +1383,38 @@ classdef Geometry < handle
             isTag = cellfun(@ischar,data(:,1));
 
             j = find(isTag & strcmp(data(:,1),'$Nodes'),1);
-            Nco = data{j+1,1};
-            coords = cell2mat(data(j+2:j+1+Nco,2:4));
+            nNodes = data{j+1,1};
+            coords = cell2mat(data(j+2:j+1+nNodes,2:4));
 
             j = find(isTag & strcmp(data(:,1),'$Elements'),1);
             rows = data(j+2:j+1+data{j+1,1},:);
-            isTri = cell2mat(rows(:,2))==2;
+            types = cell2mat(rows(:,2));
+            triTypes = [2 9 21];                    % geometry order 1, 2, 3
+            present = find(ismember(triTypes,types));
+            if numel(present)~=1
+                error('ofem:mesh:InvalidMesh', ...
+                      'Exactly one triangle type (msh 2, 9 or 21) expected.');
+            end
+            g = present;
+            nN = size(oBEM.tools.lagrangeTriangle(g),1);
+            isTri = types==triTypes(g);
             if any(cell2mat(rows(isTri,3))~=2)
                 error('ofem:mesh:InvalidMesh','Triangles must have exactly two tags.');
             end
+            tri = cell2mat(rows(isTri,5+(1:nN)));
 
-            obj.co = reshape(coords',3,1,[]);
-            obj.el = cell2mat(rows(isTri,6:8));
-            obj.Nco = Nco;
+            % renumber: vertex nodes first, then edge/interior nodes
+            vert = unique(tri(:,1:3));
+            rest = setdiff(unique(tri),vert);
+            order = [vert; rest];
+            map = zeros(nNodes,1);
+            map(order) = 1:numel(order);
+
+            obj.co = reshape(coords(order,:)',3,1,[]);
+            obj.elGeo = map(tri);
+            obj.el = obj.elGeo(:,1:3);
+            obj.geoOrder = g;
+            obj.Nco = numel(vert);
             obj.Nint = size(obj.el,1);
             obj.dim = 3;
             obj.type = 'tri';
@@ -1395,7 +1428,13 @@ classdef Geometry < handle
         %The nodes of every element are sorted ascending first, so each
         %edge is oriented from the lower to the higher global node in all
         %its elements (needed for odd edge functions of higher order).
-            obj.el = sort(obj.el,2);
+        %The geometry nodes elGeo are permuted along with the vertices.
+            if isempty(obj.elGeo)
+                obj.elGeo = obj.el;
+                obj.geoOrder = 1;
+            end
+            [obj.el,perm] = sort(obj.el,2);
+            obj.elGeo = obj.permuteGeoNodes(obj.elGeo,perm,obj.geoOrder);
             obj.create_edges;
 
             % every edge of a closed surface belongs to exactly 2 elements
@@ -1423,6 +1462,25 @@ classdef Geometry < handle
             obj.disj = setdiff(nchoosek(1:obj.Nint,2),[obj.ed2el;obj.node2el],'rows');
         end
 
+    end
+
+    methods (Static, Access = private)
+        function E = permuteGeoNodes(E, perm, g)
+        %PERMUTEGEONODES reorders the geometry nodes E (Nint x nN) of each
+        %element after its vertices were reordered as new vertex k = old
+        %vertex perm(:,k): new node j is the old node at the same point.
+            B = oBEM.tools.lagrangeTriangle(g);
+            bary = @(X) [1-X(:,1)-X(:,2), X(:,1), X(:,2)];
+            PS = perms(1:3);
+            [~,kp] = ismember(perm,PS,'rows');
+            for k = unique(kp)'
+                % old barycentric coordinates of the new nodes
+                lamOld = zeros(size(B,1),3);
+                lamOld(:,PS(k,:)) = bary(B);
+                [~,idx] = ismembertol(lamOld,bary(B),1e-12,'ByRows',true);
+                E(kp==k,:) = E(kp==k,idx);
+            end
+        end
     end
 end
 

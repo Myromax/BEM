@@ -73,12 +73,12 @@ title('Unit ball, u = x^2 - y^2 + z')
 function e = l2Error(sl, sigma, sigmaEx)
 % L2(G_h) error of the nodal density against sigmaEx at the radial projection
     [X,W] = oBEM.SingleLayer.triangleRule(5);
-    [c,D,detD] = sl.triGeometry(sl.mesh.el);
+    [y,J] = sl.geometry(1:sl.mesh.Nint,X);
     f = sl.evaluate(sigma,X);
     e = 0;
     for q = 1:numel(W)
-        y = permute(c + pagemtimes(D,X(q,:)'),[3 1 2]);
-        e = e + W(q)*sum((f(:,q) - sigmaEx(y./vecnorm(y,2,2))).^2.*detD(:));
+        yq = permute(y(:,q,:),[3 1 2]);
+        e = e + W(q)*sum((f(:,q) - sigmaEx(yq./vecnorm(yq,2,2))).^2.*J(q,:)');
     end
     e = sqrt(e);
 end
