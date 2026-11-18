@@ -1,23 +1,50 @@
 classdef (Abstract) BoundaryOperator < handle
     %BOUNDARYOPERATOR Galerkin discretisation of a boundary integral operator
-    %   A(i,j) = int_G int_G phi_i(x) k(x,y) phi_j(y) ds_y ds_x
-    %   for H1 elements of any order on closed triangulated surfaces in 3D
-    %   with flat or curved triangles (mesh.geoOrder 1-3). Subclasses
-    %   provide the kernel k, e.g. oBEM.SingleLayer and oBEM.DoubleLayer.
+    %   A(i,j) = int_G int_G f_i(x) . k(x,y) f_j(y) ds_y ds_x
+    %   on closed triangulated surfaces in 3D with flat or curved triangles
+    %   (mesh.geoOrder 1-3). Subclasses provide the kernel k, e.g.
+    %   oBEM.SingleLayer and oBEM.DoubleLayer.
+    %
+    %   Function spaces (fe) and the quantity f of the basis that enters
+    %   the integrals (field):
+    %     H1Element     field 'value': scalar functions phi
+    %     HDivElement   field 'value': tangential vector fields, mapped
+    %                   with the contravariant Piola transform
+    %                   phi = o/J * Dk*phi_ref (normal traces continuous)
+    %                   field 'div': surface divergence o/J * div phi_ref
+    %     HCurlElement  field 'value': tangential vector fields, mapped
+    %                   with the covariant Piola transform
+    %                   phi = Dk*inv(Dk'*Dk)*phi_ref (tangential traces
+    %                   continuous)
+    %                   field 'curl': surface curl n.curl phi = o/J * curl
+    %                   phi_ref with the outer normal n
+    %   Dk = [dx/du, dx/dv] (3x2), J = |dx/du x dx/dv| and o = elOrient
+    %   (+1/-1) makes o/J the signed determinant w.r.t. the outer normal.
+    %   Vector fields are multiplied component-wise (f_i(x) . f_j(y)).
     %
     %   Pairs of elements are integrated depending on how they touch:
     %   identical, common edge, common vertex: Sauter-Schwab transformations
     %   disjoint: product of triangle rules, see simplexRule
     %
-    %   Degrees of freedom: nodes 1..Nco, then (p-1) per edge, then the
-    %   interior functions of every element, see dofs.
+    %   Degrees of freedom: node functions (H1) 1..Nco, then the edge
+    %   functions of every edge, then the interior functions of every
+    %   element, see dofs. The node order of the elements (sorted by
+    %   create_adjacency) fixes the orientation of the edge functions.
 
     properties
         % oBEM.Geometry of a closed surface, create_adjacency must have run
         mesh;
 
-        % oBEM.elements.H1Element on the reference triangle (0,0),(1,0),(0,1)
+        % element on the reference triangle (0,0),(1,0),(0,1):
+        % oBEM.elements.H1Element, HCurlElement or HDivElement
         fe;
+
+        % 'H1', 'HCurl' or 'HDiv', from the class of fe
+        space;
+
+        % quantity of the basis in the integrals: 'value', 'div' (HDiv)
+        % or 'curl' (HCurl)
+        field;
 
         % quadrature orders, set from the element degree p in the
         % constructor. same, edge, vertex: Gauss order per direction of the
@@ -44,22 +71,35 @@ classdef (Abstract) BoundaryOperator < handle
     end
 
     methods (Abstract)
-        % kernel values times the surface elements at the points x and y,
-        %   G1 = k(x,y)*Jx*Jy and (if not symmetric) G2 = k(y,x)*Jx*Jy,
-        % each Nq x nc. d = x - y (3 x Nq x nc), Jx, Jy surface elements
-        % (Nq x nc), Nx, Ny outer normals times the surface elements
-        % (3 x Nq x nc, empty unless needsNormals).
-        [G1,G2] = kernel(obj, d, Jx, Jy, Nx, Ny)
+        % kernel values G1 = k(x,y) and (if not symmetric) G2 = k(y,x),
+        % each Nq x nc, for d = x - y (3 x Nq x nc) and the unit outer
+        % normals nx, ny (3 x Nq x nc, empty unless needsNormals)
+        [G1,G2] = kernel(obj, d, nx, ny)
     end
 
     methods
-        function obj = BoundaryOperator(mesh, fe)
+        function obj = BoundaryOperator(mesh, fe, field)
+            if nargin < 3, field = 'value'; end
             obj.mesh = mesh;
             obj.fe = fe;
+            if isa(fe,'oBEM.elements.HCurlElement')
+                obj.space = 'HCurl';
+            elseif isa(fe,'oBEM.elements.HDivElement')
+                obj.space = 'HDiv';
+            else
+                obj.space = 'H1';
+            end
+            valid = struct('H1',{{'value'}},'HCurl',{{'value','curl'}},'HDiv',{{'value','div'}});
+            if ~any(strcmp(field,valid.(obj.space)))
+                error('oBEM:BoundaryOperator:field', ...
+                      'Field ''%s'' is not available for %s elements.',field,obj.space);
+            end
+            obj.field = field;
+
             if isempty(mesh.ed2el)
                 mesh.create_adjacency;
             end
-            p = fe.degree;
+            p = max(fe.degree,1);
             % disjoint: symmetric triangle rules (degree <= 7) are accurate
             % enough for p <= 2; p = 3 needs degree 10 (Duffy rule), see
             % tests/sphereCurved and tests/torusTest
@@ -76,22 +116,26 @@ classdef (Abstract) BoundaryOperator < handle
         end
 
         function createDOFs(obj)
-        %CREATEDOFS local to global DOF map in the order of fe.phi:
-        %   3 node functions, (p-1) functions per edge (degree outer, local
-        %   edge 1-2, 1-3, 2-3 inner), then the interior functions
+        %CREATEDOFS local to global DOF map in the order of the basis:
+        %   node functions (3, H1 only), edge functions (degree outer,
+        %   local edge 1-2, 1-3, 2-3 inner), then the interior functions
             m = obj.mesh;
-            nE = obj.fe.degree-1;
-            nI = obj.fe.DOFsPerElement-3-3*nE;
+            nV = obj.fe.nodeDOFs;
+            nE = obj.fe.edgeDOFs;
+            nI = obj.fe.DOFsPerElement-3*nV-3*nE;
 
-            D = m.el;
+            D = zeros(m.Nint,0);
+            if nV > 0
+                D = m.el;
+            end
             for i = 0:nE-1
-                D = [D, m.Nco + (m.el2ed-1)*nE + i+1]; %#ok<AGROW>
+                D = [D, nV*m.Nco + (m.el2ed-1)*nE + i+1]; %#ok<AGROW>
             end
             if nI > 0
-                D = [D, m.Nco + m.Ned*nE + (0:m.Nint-1)'*nI + (1:nI)];
+                D = [D, nV*m.Nco + m.Ned*nE + (0:m.Nint-1)'*nI + (1:nI)];
             end
             obj.dofs = D;
-            obj.Ndof = m.Nco + m.Ned*nE + m.Nint*nI;
+            obj.Ndof = nV*m.Nco + m.Ned*nE + m.Nint*nI;
         end
 
         function A = assembleMatrix(obj)
@@ -229,8 +273,8 @@ classdef (Abstract) BoundaryOperator < handle
 
         function [A,At] = pairIntegral(obj, ti, tj, Ri, Rj, P, W)
         %PAIRINTEGRAL integrates the kernel for pairs of triangles
-        %   A(a,b,p)  = int_Ti int_Tj phi_a(x) k(x,y) phi_b(y) ds_y ds_x
-        %   At(a,b,p) = int_Ti int_Tj phi_a(x) k(y,x) phi_b(y) ds_y ds_x
+        %   A(a,b,p)  = int_Ti int_Tj f_a(x) . k(x,y) f_b(y) ds_y ds_x
+        %   At(a,b,p) = int_Ti int_Tj f_a(x) . k(y,x) f_b(y) ds_y ds_x
         %               (= A for symmetric kernels); pagetranspose(At) is
         %               the block of the pair (tj,ti)
         %   ti, tj  element ids of the pairs
@@ -238,10 +282,12 @@ classdef (Abstract) BoundaryOperator < handle
         %   P       Nq x 4 points (x1,x2,y1,y2) on T = {0<=x2<=x1<=1}; node
         %           k of Ri/Rj sits at vertex k of T
         %   The points are mapped back to the original node order mesh.el,
-        %   where the basis functions and the (possibly curved) geometry
-        %   are evaluated, so A refers to the DOFs dofs(ti,:), dofs(tj,:).
-        %   The back mapping permutes barycentric coordinates and keeps
-        %   the area, so the weights W stay valid.
+        %   where the basis functions, the (possibly curved) geometry and
+        %   the Piola frames are evaluated, so A refers to the DOFs
+        %   dofs(ti,:) and dofs(tj,:). The back mapping permutes
+        %   barycentric coordinates and keeps the area, so the weights W
+        %   stay valid. With the frames F (see frame), f J = F*f_ref and
+        %       A(a,b) = sum_q W k sum_cd (Fx(:,c).Fy(:,d)) fa_c(X) fb_d(Y).
 
             % map T to the reference triangle: u = x1-x2, v = x2
             X = [P(:,1)-P(:,2), P(:,2)];
@@ -264,16 +310,24 @@ classdef (Abstract) BoundaryOperator < handle
                 Xo = obj.toOriginal(X,PS(grp(k,1),:));
                 Yo = obj.toOriginal(Y,PS(grp(k,2),:));
 
-                % K(q,a+nb*(b-1)) = phi_a(x_q)*phi_b(y_q)
-                K = reshape(obj.basis(Xo).*reshape(obj.basis(Yo),Nq,1,nb),Nq,nb*nb);
+                % Kc{c,d}(q,a+nb*(b-1)) = fa_c(X_q)*fb_d(Y_q)
+                Bx = obj.refBasis(Xo);                              % Nq x nb x nc
+                By = obj.refBasis(Yo);
+                nc = size(Bx,3);
+                Kc = cell(nc);
+                for c = 1:nc
+                    for d = 1:nc
+                        Kc{c,d} = reshape(Bx(:,:,c).*reshape(By(:,:,d),Nq,1,nb),Nq,nb*nb)';
+                    end
+                end
                 idx = find(g==k);
 
-                % surface elements and normals once per element of the
-                % group; the points are cheaper to recompute per pair
+                % frames and normals once per element of the group; the
+                % points are cheaper to recompute per pair
                 [ui,~,ii] = unique(ti(idx));
                 [uj,~,jj] = unique(tj(idx));
-                [~,Je,Ne] = obj.geometry(ui,Xo);                   % Nq x nu
-                [~,Jf,Nf] = obj.geometry(uj,Yo);
+                [Fe,~,~,ne] = obj.frame(ui,Xo);                    % m x nc x Nq x nu
+                [Ff,~,~,nf] = obj.frame(uj,Yo);
                 [~,Nx] = oBEM.tools.lagrangeTriangle(obj.mesh.geoOrder,Xo);
                 [~,Ny] = oBEM.tools.lagrangeTriangle(obj.mesh.geoOrder,Yo);
 
@@ -282,19 +336,19 @@ classdef (Abstract) BoundaryOperator < handle
                     x = pagemtimes(obj.nodes(:,:,ti(idx(c))),Nx');  % 3 x Nq x nc
                     y = pagemtimes(obj.nodes(:,:,tj(idx(c))),Ny');
                     if obj.needsNormals
-                        nx = Ne(:,:,ii(c));
-                        ny = Nf(:,:,jj(c));
+                        [G1,G2] = obj.kernel(x-y,ne(:,:,ii(c)),nf(:,:,jj(c)));
                     else
-                        nx = [];
-                        ny = [];
+                        [G1,G2] = obj.kernel(x-y,[],[]);
                     end
-                    if twoWay
-                        [G1,G2] = obj.kernel(x-y,Je(:,ii(c)),Jf(:,jj(c)),nx,ny);
-                        At(:,idx(c)) = K'*(W.*G2);
-                    else
-                        G1 = obj.kernel(x-y,Je(:,ii(c)),Jf(:,jj(c)),nx,ny);
+                    for a = 1:nc
+                        for b = 1:nc
+                            M = reshape(sum(Fe(:,a,:,ii(c)).*Ff(:,b,:,jj(c)),1),Nq,[]);
+                            A(:,idx(c)) = A(:,idx(c)) + Kc{a,b}*(W.*G1.*M);
+                            if twoWay
+                                At(:,idx(c)) = At(:,idx(c)) + Kc{a,b}*(W.*G2.*M);
+                            end
+                        end
                     end
-                    A(:,idx(c)) = K'*(W.*G1);
                 end
             end
             A = reshape(A,nb,nb,[]);
@@ -320,59 +374,152 @@ classdef (Abstract) BoundaryOperator < handle
             end
         end
 
-        function Phi = basis(obj, X)
-        %BASIS values of all basis functions at the reference points X:
-        %Phi is Nq x DOFsPerElement
-            Phi = zeros(size(X,1),obj.fe.DOFsPerElement);
-            for q = 1:size(X,1)
-                Phi(q,:) = obj.fe.phi{1}(X(q,1),X(q,2));
+        function [F,J,x,n] = frame(obj, t, X)
+        %FRAME Piola frames of the elements t at the reference points
+        %X (Nq x 2): F (m x nc x Nq x nt) with f*J = F*f_ref for the
+        %quantity f of the basis (see field), J (Nq x nt) the surface
+        %element, x (3 x Nq x nt) the points and n (3 x Nq x nt) the unit
+        %outer normals.
+        %   H1 value          m = 1, nc = 1: F = J
+        %   HDiv value        m = 3, nc = 2: F = o*Dk
+        %   HCurl value       m = 3, nc = 2: F = J*Dk*inv(Dk'*Dk)
+        %   HDiv div, HCurl curl  m = 1, nc = 1: F = o
+            [~,Nl,dN] = oBEM.tools.lagrangeTriangle(obj.mesh.geoOrder,X);
+            C = obj.nodes(:,:,t);
+            Nq = size(X,1);
+            nt = numel(t);
+            x = pagemtimes(C,Nl');
+            xu = pagemtimes(C,dN(:,:,1)');
+            xv = pagemtimes(C,dN(:,:,2)');
+            cr = cross(xu,xv,1);
+            Jr = vecnorm(cr);                                       % 1 x Nq x nt
+            o = reshape(obj.mesh.elOrient(t),1,1,[]);
+            J = reshape(Jr,Nq,nt);
+            n = cr.*o./Jr;
+
+            switch [obj.space '_' obj.field]
+                case 'H1_value'
+                    F = reshape(Jr,1,1,Nq,nt);
+                case 'HDiv_value'
+                    F = cat(2,reshape(xu.*o,3,1,Nq,nt),reshape(xv.*o,3,1,Nq,nt));
+                case 'HCurl_value'
+                    % J*Dk*inv(G) = Dk*adj(G)/J with the metric G = Dk'*Dk
+                    G11 = sum(xu.*xu,1);
+                    G12 = sum(xu.*xv,1);
+                    G22 = sum(xv.*xv,1);
+                    F = cat(2,reshape((xu.*G22-xv.*G12)./Jr,3,1,Nq,nt), ...
+                              reshape((xv.*G11-xu.*G12)./Jr,3,1,Nq,nt));
+                otherwise                                           % div, curl
+                    F = repmat(reshape(o,1,1,1,nt),1,1,Nq,1);
             end
         end
 
-        function b = loadVector(obj, g, order)
-        %LOADVECTOR b(i) = int_G g(x) phi_i(x) ds_x
-        %   g is either a function handle taking an N x 3 matrix of points
-        %   and returning N x 1 values, or an Nint x 1 vector of constant
-        %   values per element (e.g. potentials of parts). order: Gauss
-        %   order of the triangle rule (default 4+p).
-            if nargin < 3, order = 4+obj.fe.degree; end
-            [X,W] = obj.triangleRule(order);
-            [x,J] = obj.geometry(1:obj.mesh.Nint,X);
-            Phi = obj.basis(X);
+        function B = refBasis(obj, X)
+        %REFBASIS reference quantities of the basis at the points X:
+        %B (Nq x DOFsPerElement x nc), nc = 2 components of vector fields,
+        %nc = 1 for H1 functions, divergences and curls
+            Nq = size(X,1);
+            nb = obj.fe.DOFsPerElement;
+            switch [obj.space '_' obj.field]
+                case 'H1_value'
+                    f = obj.fe.phi{1};
+                    nc = 1;
+                case {'HDiv_value','HCurl_value'}
+                    f = obj.fe.N{1};
+                    nc = 2;
+                case 'HDiv_div'
+                    f = obj.fe.divN{1};
+                    nc = 1;
+                case 'HCurl_curl'
+                    f = obj.fe.curlN{1};
+                    nc = 1;
+            end
+            B = zeros(Nq,nb,nc);
+            for q = 1:Nq
+                B(q,:,:) = reshape(f(X(q,1),X(q,2))',1,nb,nc);
+            end
+        end
 
-            b = zeros(obj.mesh.Nint,obj.fe.DOFsPerElement);
+        function Phi = basis(obj, X)
+        %BASIS reference basis at the points X: Nq x DOFsPerElement for
+        %scalar quantities, Nq x DOFsPerElement x 2 for vector fields
+            Phi = obj.refBasis(X);
+        end
+
+        function b = loadVector(obj, g, order)
+        %LOADVECTOR b(i) = int_G g(x) . f_i(x) ds_x
+        %   g is either a function handle taking an N x 3 matrix of points
+        %   and returning N x m values, or an Nint x m matrix of constant
+        %   values per element (e.g. potentials of parts); m = 3 for vector
+        %   fields, m = 1 otherwise. order: Gauss order of the triangle
+        %   rule (default 4+p).
+            if nargin < 3, order = 4+max(obj.fe.degree,1); end
+            [X,W] = obj.triangleRule(order);
+            [F,~,x] = obj.frame(1:obj.mesh.Nint,X);
+            B = obj.refBasis(X);
+            [m,nc,~,nt] = size(F);
+
+            b = zeros(nt,obj.fe.DOFsPerElement);
             for q = 1:numel(W)
                 if isnumeric(g)
-                    gq = g(:);
+                    gq = g;
                 else
                     gq = g(permute(x(:,q,:),[3 1 2]));              % Nint x 3
                 end
-                b = b + W(q)*(gq.*J(q,:)').*Phi(q,:);
+                % g.F(:,c) for every element: nt x nc
+                gF = reshape(sum(reshape(gq',m,1,nt).*reshape(F(:,:,q,:),m,nc,nt),1),nc,nt)';
+                b = b + W(q)*gF*reshape(B(q,:,:),[],nc)';
             end
             b = accumarray(obj.dofs(:),b(:),[obj.Ndof 1]);
         end
 
         function M = mass(obj, order)
-        %MASS sparse Gram matrix M(i,j) = int_G phi_i(x) phi_j(x) ds_x,
-        %e.g. for the identity part of second kind operators. order: Gauss
-        %order of the triangle rule (default 4+p).
-            if nargin < 2, order = 4+obj.fe.degree; end
+        %MASS sparse Gram matrix M(i,j) = int_G f_i(x) . f_j(x) ds_x,
+        %e.g. for the identity part of second kind operators or L2
+        %projections. order: Gauss order of the triangle rule
+        %(default 4+p).
+            if nargin < 2, order = 4+max(obj.fe.degree,1); end
             [X,W] = obj.triangleRule(order);
-            [~,J] = obj.geometry(1:obj.mesh.Nint,X);
-            Phi = obj.basis(X);
-            nb = size(Phi,2);
+            [F,J] = obj.frame(1:obj.mesh.Nint,X);
+            B = obj.refBasis(X);
+            [Nq,nb,nc] = size(B);
 
-            Me = reshape(Phi.*reshape(Phi,[],1,nb),[],nb*nb)'*(W.*J);   % nb^2 x Nint
+            Me = zeros(nb*nb,obj.mesh.Nint);
+            for c = 1:nc
+                for d = 1:nc
+                    K = reshape(B(:,:,c).*reshape(B(:,:,d),Nq,1,nb),Nq,nb*nb);
+                    G = reshape(sum(F(:,c,:,:).*F(:,d,:,:),1),Nq,[])./J;
+                    Me = Me + K'*(W.*G);
+                end
+            end
             [a,b] = ndgrid(1:nb);
             I = obj.dofs(:,a(:))';
             Jd = obj.dofs(:,b(:))';
             M = sparse(I(:),Jd(:),Me(:),obj.Ndof,obj.Ndof);
         end
 
+        function fJ = densityTimesJ(obj, sigma, X)
+        %DENSITYTIMESJ quantity f of the discrete function sigma (Ndof x 1)
+        %times the surface element at the reference points X (Nq x 2):
+        %m x Nq x Nint (m = 3 for vector fields, 1 otherwise)
+            F = obj.frame(1:obj.mesh.Nint,X);
+            B = obj.refBasis(X);                                    % Nq x nb x nc
+            s = sigma(obj.dofs);                                    % Nint x nb
+            [m,nc,Nq,nt] = size(F);
+            fJ = zeros(m,Nq,nt);
+            for c = 1:nc
+                fr = (s*B(:,:,c)')';                                % Nq x Nint
+                fJ = fJ + reshape(F(:,c,:,:),m,Nq,nt).*reshape(fr,1,Nq,nt);
+            end
+        end
+
         function f = evaluate(obj, sigma, X)
-        %EVALUATE values of the discrete function sigma (Ndof x 1) at the
-        %reference points X (Nq x 2) of every element: f is Nint x Nq
-            f = sigma(obj.dofs)*obj.basis(X)';
+        %EVALUATE quantity f (see field) of the discrete function sigma
+        %(Ndof x 1) at the reference points X (Nq x 2) of every element:
+        %Nint x Nq, or Nint x Nq x 3 for vector fields
+            [~,J] = obj.frame(1:obj.mesh.Nint,X);
+            fJ = obj.densityTimesJ(sigma,X);
+            f = permute(fJ./reshape(J,1,size(J,1),[]),[3 2 1]);
         end
     end
 
