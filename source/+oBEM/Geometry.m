@@ -138,6 +138,10 @@ classdef Geometry < handle
         % geoOrder is the polynomial order of the element geometry
         % (1: flat triangles, 2: 6-node, 3: 10-node curved triangles).
         geoOrder = 1;
+
+        % elOrient is a vector (Nint,1) of +1/-1: elOrient(e) times
+        % dx/du x dx/dv (node order el) points outwards, see orient.
+        elOrient;
     end
     %% 
     
@@ -1486,6 +1490,57 @@ classdef Geometry < handle
             obj.node2el = setdiff(obj.node2el,obj.ed2el,'rows');
 
             obj.disj = setdiff(nchoosek(1:obj.Nint,2),[obj.ed2el;obj.node2el],'rows');
+
+            obj.orient;
+        end
+
+        function orient(obj)
+        %ORIENT sets elOrient so that elOrient(e) * (dx/du x dx/dv), with
+        %the node order el, is the outer normal of element e.
+        %Neighbouring elements must run through their common edge in
+        %opposite directions; every connected component of the surface is
+        %then turned so that its enclosed volume (1/3) int x.n ds is
+        %positive. Components inside other components (cavities) are not
+        %detected and also get normals pointing away from their inside.
+        %Called by create_adjacency.
+
+            % direction of the local edges 1-2, 1-3, 2-3 in the cycle 1-2-3-1
+            dLoc = [1 -1 1];
+            e1 = obj.ed2el(:,1);
+            e2 = obj.ed2el(:,2);
+            [~,k1] = max(obj.el2ed(e1,:)==(1:obj.Ned)',[],2);
+            [~,k2] = max(obj.el2ed(e2,:)==(1:obj.Ned)',[],2);
+            rel = -dLoc(k1)'.*dLoc(k2)';           % elOrient(e2) = rel*elOrient(e1)
+
+            G = graph(e1,e2);
+            S = sparse([e1;e2],[e2;e1],[rel;rel],obj.Nint,obj.Nint);
+            comp = conncomp(G)';
+            o = zeros(obj.Nint,1);
+            for c = 1:max(comp)
+                seed = find(comp==c,1);
+                o(seed) = 1;
+                tree = bfsearch(G,seed,'edgetonew');
+                for k = 1:size(tree,1)
+                    o(tree(k,2)) = o(tree(k,1))*S(tree(k,1),tree(k,2));
+                end
+            end
+            if any(o(e1).*o(e2) ~= rel)
+                error('ofem:mesh:InvalidMesh','The surface is not orientable.');
+            end
+
+            % outward: positive enclosed volume per component (rule exact
+            % for the polynomial x.(x_u x x_v) of degree 3*geoOrder-2 <= 7)
+            [w,l] = oBEM.tools.gaussSimplex(2,7);
+            [~,N,dN] = oBEM.tools.lagrangeTriangle(obj.geoOrder,reshape(l,2,[])');
+            coords = double(obj.co);
+            C = reshape(coords(:,:,obj.elGeo'),3,size(obj.elGeo,2),[]);
+            x = pagemtimes(C,N');
+            n = cross(pagemtimes(C,dN(:,:,1)'),pagemtimes(C,dN(:,:,2)'),1);
+            vol = o.*reshape(sum(dot(x,n,1).*w(:)',2),[],1)/3;
+            flip = accumarray(comp,vol) < 0;
+            o(flip(comp)) = -o(flip(comp));
+
+            obj.elOrient = o;
         end
 
     end
