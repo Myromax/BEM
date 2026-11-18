@@ -467,7 +467,7 @@ classdef (Abstract) BoundaryOperator < handle
                     gq = g(permute(x(:,q,:),[3 1 2]));              % Nint x 3
                 end
                 % g.F(:,c) for every element: nt x nc
-                gF = reshape(sum(reshape(gq',m,1,nt).*reshape(F(:,:,q,:),m,nc,nt),1),nc,nt)';
+                gF = reshape(sum(reshape(gq.',m,1,nt).*reshape(F(:,:,q,:),m,nc,nt),1),nc,nt).';
                 b = b + W(q)*gF*reshape(B(q,:,:),[],nc)';
             end
             b = accumarray(obj.dofs(:),b(:),[obj.Ndof 1]);
@@ -508,7 +508,7 @@ classdef (Abstract) BoundaryOperator < handle
             [m,nc,Nq,nt] = size(F);
             fJ = zeros(m,Nq,nt);
             for c = 1:nc
-                fr = (s*B(:,:,c)')';                                % Nq x Nint
+                fr = (s*B(:,:,c)').';                               % Nq x Nint
                 fJ = fJ + reshape(F(:,c,:,:),m,Nq,nt).*reshape(fr,1,Nq,nt);
             end
         end

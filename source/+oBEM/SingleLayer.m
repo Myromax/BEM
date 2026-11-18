@@ -62,7 +62,7 @@ classdef SingleLayer < oBEM.BoundaryOperator
                 for q = 1:numel(W)
                     yq = permute(y(:,q,:),[2 3 1]);                 % 1 x Nint x 3
                     r = vecnorm(xc - yq,2,3);
-                    u(c,:) = u(c,:) + W(q)*(1./(4*pi*r))*reshape(fJ(:,q,:),size(fJ,1),[])';
+                    u(c,:) = u(c,:) + W(q)*(1./(4*pi*r))*reshape(fJ(:,q,:),size(fJ,1),[]).';
                 end
             end
         end

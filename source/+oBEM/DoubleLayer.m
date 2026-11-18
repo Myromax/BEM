@@ -73,7 +73,7 @@ classdef DoubleLayer < oBEM.BoundaryOperator
                     d = xc - permute(y(:,q,:),[2 3 1]);             % nc x Nint x 3
                     dn = sum(d.*permute(n(:,q,:),[2 3 1]),3);       % (x-y).n_y
                     u(c,:) = u(c,:) + W(q)*(dn./(4*pi*vecnorm(d,2,3).^3)) ...
-                                      *reshape(fJ(:,q,:),size(fJ,1),[])';
+                                      *reshape(fJ(:,q,:),size(fJ,1),[]).';
                 end
             end
         end
